@@ -14,6 +14,7 @@
 //   SMOKE_CONNECT_TO  send SMOKE_BASE requests elsewhere, in curl --connect-to form (HOST:PORT:HOST2:PORT2)
 //   PW_PATH           path to the playwright-core module (default: normal resolution)
 //   DEBUG_LOG         path to the site's debug.log; new PHP fatals in it fail the run
+//   SMOKE_NETWORK     1 = the site is a network; also walk the network admin
 //   SMOKE_IGNORE_UNLOAD_POLICY  1 = ignore Chrome's unload policy error (WordPress 6.3 and older)
 //   SMOKE_IGNORE_SYNC_XHR       1 = ignore the block editor's request when the page closes (WordPress 5.2)
 //   SMOKE_IGNORE_FIND_TEMPLATE  1 = ignore the block editor's template lookup 404 (WordPress 6.0)
@@ -22,9 +23,10 @@ const fs = require( 'node:fs' );
 
 const UNLOAD_POLICY_ERROR = 'Permissions policy violation: unload is not allowed in this document.';
 const NOT_FOUND_ERROR = 'Failed to load resource: the server responded with a status of 404 (Not Found)';
-const SYNC_XHR_ERROR = "Failed to execute 'send' on 'XMLHttpRequest': Failed to load 'http://localhost/wp-admin/admin-ajax.php': Synchronous XHR in page dismissal. See https://www.chromestatus.com/feature/4664843055398912 for more details.";
+// The URL has the site's host and port, which differ between the smoke-check action and package-smoke.
+const SYNC_XHR_ERROR = /^Failed to execute 'send' on 'XMLHttpRequest': Failed to load 'https?:\/\/[^/']+\/wp-admin\/admin-ajax\.php': Synchronous XHR in page dismissal\. See https:\/\/www\.chromestatus\.com\/feature\/4664843055398912 for more details\.$/;
 
-// Each entry matches the exact text and URL path, because Chrome's "Failed to load resource" text
+// Each entry matches the text (exact, or a pattern) and the URL path, because Chrome's "Failed to load resource" text
 // has no URL, and a text-only match would hide every missing file. The query is not compared:
 // load-scripts.php lists a different set of scripts on each page. An entry without a flag always applies.
 const IGNORED_CONSOLE_ERRORS = [
@@ -48,7 +50,7 @@ const urlPathOf = ( url ) => {
 };
 
 const isIgnored = ( text, urlPath, env ) =>
-	IGNORED_CONSOLE_ERRORS.some( ( entry ) => ( ! entry.flag || env[ entry.flag ] === '1' ) && entry.text === text && entry.urlPath === urlPath );
+	IGNORED_CONSOLE_ERRORS.some( ( entry ) => ( ! entry.flag || env[ entry.flag ] === '1' ) && ( entry.text instanceof RegExp ? entry.text.test( text ) : entry.text === text ) && entry.urlPath === urlPath );
 
 const connectArgs = ( connectTo ) => {
 	if ( ! connectTo ) {
@@ -294,6 +296,7 @@ const main = async () => {
 
 	if ( loggedIn ) {
 		for ( const [ slug, path ] of ADMIN_FLOWS ) await visit( slug, path );
+		if ( env.SMOKE_NETWORK === '1' ) await visit( '13-network-admin', '/wp-admin/network/' );
 	}
 
 	await goto( `${ BASE }/wp-admin/`, { waitUntil: 'domcontentloaded' } ).catch( () => {} );
@@ -306,7 +309,7 @@ const main = async () => {
 		const confirm = await page.$( 'a[href*="action=logout"][href*="_wpnonce"]' ).catch( () => null );
 		if ( confirm ) await confirm.click().catch( () => {} );
 		await page.waitForSelector( '#loginform', { timeout: 25000 } ).catch( () => {} );
-		await page.screenshot( { path: `${ OUT }/13-logout.png` } ).catch( () => {} );
+		await page.screenshot( { path: `${ OUT }/14-logout.png` } ).catch( () => {} );
 		// The login form also shows to a logged-in user, so check that wp-admin now asks to log in.
 		const r = await goto( `${ BASE }/wp-admin/`, { waitUntil: 'domcontentloaded', timeout: 25000 } ).catch( () => null );
 		out.logout = { confirmed: !! r && await page.evaluate( () => /\/wp-login\.php$/.test( location.pathname ) && !! document.getElementById( 'loginform' ) ).catch( () => false ) };
